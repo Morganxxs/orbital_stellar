@@ -199,6 +199,59 @@ function stableFilterKey(filters: ContractFilter[]): string {
   return JSON.stringify(normalized);
 }
 
+/** One RPC topic pattern against an event's topics: `*` is one segment, `**` any number. */
+function matchesTopicPattern(topics: readonly string[], pattern: readonly string[]): boolean {
+  if (pattern.length === 0) return topics.length === 0;
+  const [head, ...rest] = pattern;
+  if (head === "**") {
+    for (let skip = 0; skip <= topics.length; skip++) {
+      if (matchesTopicPattern(topics.slice(skip), rest)) return true;
+    }
+    return false;
+  }
+  if (topics.length === 0) return false;
+  return (head === "*" || head === topics[0]) && matchesTopicPattern(topics.slice(1), rest);
+}
+
+/**
+ * Whether a contract event matches RPC-shaped {@link ContractFilter}s, the
+ * `subscribeContract(config)` form. Matched in the RPC's own terms, against the
+ * raw event: `contractIds` against the contract id, and each `topics` pattern
+ * against the base64 XDR topics, so a filter selects locally exactly what it
+ * would select at the RPC. The RPC `type` maps onto the normalized one:
+ * `"contract"` is `contract.emitted`, and `"system"` and `"diagnostic"` are
+ * `contract.invoked` (the subscriber merges those two, so they cannot be told
+ * apart here). An empty filter list matches everything, as an RPC call with
+ * no filters does. Filters are ORed; within a filter, every set field must match.
+ */
+function matchesRpcContractFilters(
+  event: ContractInvokedEvent | ContractEmittedEvent,
+  filters: readonly ContractFilter[],
+): boolean {
+  if (filters.length === 0) return true;
+  const raw = event.raw as { topic?: unknown } | undefined;
+  const topics = Array.isArray(raw?.topic)
+    ? raw.topic.filter((t): t is string => typeof t === "string")
+    : [];
+  return filters.some((f) => {
+    if (f.type !== undefined) {
+      const type: string = f.type;
+      const wanted =
+        type === "contract"
+          ? "contract.emitted"
+          : type === "system" || type === "diagnostic"
+            ? "contract.invoked"
+            : type;
+      if (wanted !== event.type) return false;
+    }
+    if (f.contractIds !== undefined && !f.contractIds.includes(event.contractId)) return false;
+    if (f.topics !== undefined && f.topics.length > 0) {
+      if (!f.topics.some((pattern) => matchesTopicPattern(topics, pattern))) return false;
+    }
+    return true;
+  });
+}
+
 /** Namespaced refcount keys - the three subscription registries key independently. */
 const refKey = {
   address: (address: string) => `addr:${address}`,
@@ -237,7 +290,10 @@ export class EventEngine {
    * `subscribeContract(config)` for deduplication and by
    * `unsubscribeContract(config)` for lookup.
    */
-  private contractConfigRegistry: Map<string, Watcher> = new Map();
+  private contractConfigRegistry: Map<string, { watcher: Watcher; filters: ContractFilter[] }> =
+    new Map();
+  /** Set once the "contract events need soroban.rpcUrl" warning has been logged. */
+  private warnedNoSoroban = false;
   /**
    * How many outstanding `subscribe*()` calls share each registry entry.
    *
@@ -918,7 +974,7 @@ export class EventEngine {
       const existing = this.contractConfigRegistry.get(key);
       if (existing) {
         this.retain(refKey.config(key));
-        return existing;
+        return existing.watcher;
       }
 
       const watcher = new Watcher(key);
@@ -936,15 +992,23 @@ export class EventEngine {
           this.refCounts.delete(refKey.config(key));
           for (const subWatcher of subWatchers) subWatcher.stop();
         });
-        this.contractConfigRegistry.set(key, watcher);
+        this.contractConfigRegistry.set(key, { watcher, filters: config.filters });
         return watcher;
       }
 
+      this.warnIfNoSoroban();
       watcher.addStopHandler(() => {
         this.contractConfigRegistry.delete(key);
         this.refCounts.delete(refKey.config(key));
+        this.stopSorobanIfIdle();
       });
-      this.contractConfigRegistry.set(key, watcher);
+      this.contractConfigRegistry.set(key, { watcher, filters: config.filters });
+
+      // The same delivery path as the id-based overload: start polling now when the
+      // engine is already running (start() starts it otherwise).
+      if (this.isRunning && this.sorobanSubscriber) {
+        this.sorobanSubscriber.start();
+      }
       return watcher;
     }
 
@@ -986,6 +1050,7 @@ export class EventEngine {
       return watcher;
     }
 
+    this.warnIfNoSoroban();
     if (options?.filter) {
       this.filters.set(id, options.filter);
     }
@@ -994,9 +1059,7 @@ export class EventEngine {
       this.refCounts.delete(refKey.contract(id));
       this.subscriptionNames.delete(id);
       this.filters.delete(id);
-      if (this.contractRegistry.size === 0 && this.sorobanSubscriber) {
-        this.sorobanSubscriber.stop();
-      }
+      this.stopSorobanIfIdle();
     });
     this.contractRegistry.set(id, { watcher, filters });
 
@@ -1020,11 +1083,11 @@ export class EventEngine {
   unsubscribeContract(idOrConfig: string | ContractSubscriptionConfig): void {
     if (typeof idOrConfig === "object") {
       const key = stableFilterKey(idOrConfig.filters);
-      const watcher = this.contractConfigRegistry.get(key);
-      if (!watcher) return;
+      const entry = this.contractConfigRegistry.get(key);
+      if (!entry) return;
       // The watcher's stop handler removes it from contractConfigRegistry.
       // Only the last holder may stop it - see `refCounts`.
-      if (this.release(refKey.config(key))) watcher.stop();
+      if (this.release(refKey.config(key))) entry.watcher.stop();
       return;
     }
     const entry = this.contractRegistry.get(idOrConfig);
@@ -1114,7 +1177,7 @@ export class EventEngine {
 
     // Config-based subscriptions (subscribeContract(config)). Snapshot first -
     // each watcher's stop handler mutates contractConfigRegistry.
-    for (const watcher of [...this.contractConfigRegistry.values()]) {
+    for (const { watcher } of [...this.contractConfigRegistry.values()]) {
       watcher.emit("engine.stopped", {
         type: "engine.stopped" as const,
         attempt: 0,
@@ -2316,6 +2379,10 @@ export class EventEngine {
       const name = this.subscriptionNames.get(id);
       watcher.emit(eventType, name !== undefined ? { ...event, name } : event);
     }
+
+    for (const { watcher } of this.contractConfigRegistry.values()) {
+      watcher.emit(eventType, event);
+    }
   }
 
   private handleCursorFailure(err: unknown, key?: string): void {
@@ -3079,6 +3146,13 @@ export class EventEngine {
         watcher.emit("*", event);
       }
     }
+
+    for (const { watcher, filters } of this.contractConfigRegistry.values()) {
+      if (matchesRpcContractFilters(event, filters)) {
+        watcher.emit(event.type, event);
+        watcher.emit("*", event);
+      }
+    }
   }
 
   private emitUnrecognizedOperationTypeNotification(operationType: string, record: unknown): void {
@@ -3093,6 +3167,10 @@ export class EventEngine {
     }
 
     for (const { watcher } of this.contractRegistry.values()) {
+      watcher.emit("engine.unrecognized_operation_type", notification);
+    }
+
+    for (const { watcher } of this.contractConfigRegistry.values()) {
       watcher.emit("engine.unrecognized_operation_type", notification);
     }
   }
@@ -3113,6 +3191,35 @@ export class EventEngine {
         watcher.emit("event.decode_failed", notification);
       }
     }
+
+    for (const { watcher, filters } of this.contractConfigRegistry.values()) {
+      if (matchesRpcContractFilters(event, filters)) {
+        watcher.emit("event.decode_failed", notification);
+      }
+    }
+  }
+
+  /** Stops Soroban polling once no contract subscription of either kind is left. */
+  private stopSorobanIfIdle(): void {
+    if (
+      this.contractRegistry.size === 0 &&
+      this.contractConfigRegistry.size === 0 &&
+      this.sorobanSubscriber
+    ) {
+      void this.sorobanSubscriber.stop();
+    }
+  }
+
+  /**
+   * Contract events come only from Soroban RPC. On an engine built without
+   * `soroban` config a contract subscription would never fire, so say so once.
+   */
+  private warnIfNoSoroban(): void {
+    if (this.sorobanSubscriber || this.warnedNoSoroban) return;
+    this.warnedNoSoroban = true;
+    this.log.warn(
+      "[pulse-core] subscribeContract() on an engine without soroban config: contract events need soroban.rpcUrl, so this watcher will not receive any.",
+    );
   }
 
   /**
