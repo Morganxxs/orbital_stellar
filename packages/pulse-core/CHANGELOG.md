@@ -12,6 +12,7 @@
 ### Fixed
 
 - Watchers from `subscribeContract({ filters })` now receive the `contract.emitted` / `contract.invoked` events that match their filters, plus `event.decode_failed` and lifecycle notifications, as id-based watchers do; before, they were registered but never sent a contract event. Their RPC-shaped filters are matched in the RPC's own terms against the raw event (`contractIds`, base64 XDR `topics` with `*` and `**`, and `type`, where `"contract"` is `contract.emitted` and `"system"` / `"diagnostic"` are `contract.invoked`). The subscription starts Soroban polling on a running engine, and polling stops only when the last contract subscription of either kind is removed. On an engine without `soroban` config, the first contract subscription logs one warning that contract events need `soroban.rpcUrl`.
+- The npm package now includes `migrations/001_cursor_store.sql`, the table `PostgresCursorStore` needs. The README shows how to apply it from `node_modules/@orbital-stellar/pulse-core/migrations/`.
 - The default `SEP41_TAXONOMY` now resolves: `contract.emitted` events from a contract whose ABI spec exposes the SEP-41 functions carry `semantic` (#909).
 
 ## [0.2.0] - 2026-09-23
