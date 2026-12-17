@@ -9,6 +9,18 @@
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./edge": {
+      "types": "./dist/edge.d.ts",
+      "default": "./dist/edge.js"
+    },
+    "./package.json": "./package.json",
+    "./dist/*": "./dist/*"
+  },
   "files": [
     "dist",
     "bin",
@@ -25,7 +37,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run",
+    "test": "pnpm test:types && vitest run",
+    "test:types": "tsc -p tsconfig.typetest.bundler.json && tsc -p tsconfig.typetest.nodenext.json",
     "test:integration": "INTEGRATION_TESTS=true vitest run test/integration",
     "test:coverage": "vitest run --coverage"
   },

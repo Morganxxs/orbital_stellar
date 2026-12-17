@@ -223,7 +223,7 @@ Each request carries `x-orbital-signature` (hex HMAC-SHA256 over `${timestamp}.$
 `verifyWebhookEdge` uses Web Crypto, so it runs on Cloudflare Workers, Vercel Edge, Deno, and browsers - anywhere without Node's `crypto` module. ✅
 
 ```ts
-import { verifyWebhookEdge } from "@orbital-stellar/pulse-webhooks";
+import { verifyWebhookEdge } from "@orbital-stellar/pulse-webhooks/edge";
 
 export default {
   async fetch(request: Request, env: { WEBHOOK_SECRET: string }) {

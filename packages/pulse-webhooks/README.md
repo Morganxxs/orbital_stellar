@@ -219,10 +219,10 @@ The wrapped handler calls `store.mark` before invoking `handler`, so even if `ha
 
 ## Verifying in Cloudflare Workers
 
-Cloudflare Workers don't have Node.js crypto - they use Web Crypto API. Use `verifyWebhookEdge` for edge runtime compatibility:
+Cloudflare Workers don't have Node.js crypto - they use Web Crypto API. Use `verifyWebhookEdge` for edge runtime compatibility, imported from the `/edge` subpath: the package root loads Node-only modules (`crypto`, `dns`, `undici`) for outbound delivery, and `/edge` loads none of them:
 
 ```js
-import { verifyWebhookEdge } from "@orbital-stellar/pulse-webhooks";
+import { verifyWebhookEdge } from "@orbital-stellar/pulse-webhooks/edge";
 
 export default {
   async fetch(request, env, ctx) {

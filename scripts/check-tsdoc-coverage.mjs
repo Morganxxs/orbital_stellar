@@ -19,7 +19,7 @@ const packages = [
   {
     name: "pulse-webhooks",
     tsconfig: "packages/pulse-webhooks/tsconfig.json",
-    entryPoints: ["packages/pulse-webhooks/src/index.ts"],
+    entryPoints: ["packages/pulse-webhooks/src/index.ts", "packages/pulse-webhooks/src/edge.ts"],
   },
   {
     name: "pulse-notify",
