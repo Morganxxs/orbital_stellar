@@ -24,6 +24,7 @@
   "files": [
     "dist",
     "bin",
+    "migrations",
     "README.md",
     "LICENSE"
   ],
@@ -40,7 +41,8 @@
     "test": "pnpm test:types && vitest run",
     "test:types": "tsc -p tsconfig.typetest.bundler.json && tsc -p tsconfig.typetest.nodenext.json",
     "test:integration": "INTEGRATION_TESTS=true vitest run test/integration",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "bin": {
     "orbital-dlq": "./bin/orbital-dlq"
