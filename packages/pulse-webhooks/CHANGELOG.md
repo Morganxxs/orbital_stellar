@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `orbital-dlq` reads a real dead-letter queue: `--database-url` (or `DATABASE_URL`) and `--table` point `list`, `dump` and `replay` at a `PostgresDeadLetterStore`, and `replay` marks the entry replayed after re-delivering it. Without a database URL it says on stderr that it is reading an empty in-memory store. `orbital-dlq list` works without the `dlq` prefix (still accepted), and `--help` no longer mentions a `RedisDeadLetterStore` that does not exist.
+
 ## [0.2.0] - 2026-09-23
 
 ### Added

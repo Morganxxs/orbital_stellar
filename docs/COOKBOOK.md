@@ -614,26 +614,28 @@ The `cursor dump` command reads from the `cursor_store` table and outputs one JS
 
 ## 17. Inspect or replay dead-letter-queue entries
 
-When webhook deliveries fail after all retries, entries land in the dead-letter queue (DLQ). The `orbital-dlq` CLI lets you list, dump, and replay them. ✅
+When webhook deliveries fail after all retries, entries land in the dead-letter queue (DLQ). The `orbital-dlq` CLI lets you list, dump, and replay the entries a `PostgresDeadLetterStore` keeps. ✅
 
 ```bash
+export DATABASE_URL=postgres://user:pass@host:5432/app   # or pass --database-url
+
 # List all DLQ entries for a specific URL
-orbital-dlq dlq list --url https://your-app.com/hooks/stellar
+orbital-dlq list --url https://your-app.com/hooks/stellar
 
 # Filter entries since a timestamp with a limit
-orbital-dlq dlq list \
+orbital-dlq list \
   --url https://your-app.com/hooks/stellar \
   --since 2026-01-01T00:00:00Z \
   --limit 50
 
 # Dump all DLQ entries as line-delimited JSON
-orbital-dlq dlq dump
+orbital-dlq dump
 
-# Replay a specific DLQ entry (re-signs and re-delivers)
-orbital-dlq dlq replay <entry-id> --secret "$WEBHOOK_SECRET"
+# Replay a specific DLQ entry: re-signs, re-delivers, then marks it replayed
+orbital-dlq replay <entry-id> --secret "$WEBHOOK_SECRET"
 ```
 
-The `orbital-dlq` binary ships with `@orbital-stellar/pulse-webhooks` and is available via `npx orbital-dlq`. Set `ORBITAL_WEBHOOK_SECRET` in your environment or pass `--secret` to re-sign replayed deliveries.
+The `orbital-dlq` binary ships with `@orbital-stellar/pulse-webhooks` and is available via `npx orbital-dlq`. It reads the Postgres table given by `--database-url` (or `DATABASE_URL`) and `--table` (default `pulse_webhook_dead_letters`, created by `migrations/002_dead_letter.sql`), and needs the `pg` package installed. Without a database URL it reads an empty in-memory store and says so on stderr. Set `ORBITAL_WEBHOOK_SECRET` in your environment or pass `--secret` to re-sign replayed deliveries. The older `orbital-dlq dlq <command>` form still works.
 
 ---
 
